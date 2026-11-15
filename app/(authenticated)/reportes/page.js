@@ -6,7 +6,7 @@ import {
   suggestFeedbackUrgency,
   effectiveUrgency,
 } from '@/lib/reportUrgency';
-import { setReportStatus, setReportUrgency } from './actions';
+import { setReportStatus, setReportUrgency, replyToReport } from './actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +17,13 @@ const REASON_LABEL = {
   other: 'Otro',
 };
 
-const STATUS_LABEL = { pending: 'Pendiente', reviewed: 'Resuelto', dismissed: 'Descartado' };
+const STATUS_LABEL = {
+  pending: 'Pendiente',
+  answered: 'Respondido',
+  needs_info: 'Esperando al usuario',
+  reviewed: 'Resuelto',
+  dismissed: 'Descartado',
+};
 
 // Clases completas y literales para que Tailwind las detecte.
 const URGENCY_STYLE = {
@@ -90,6 +96,23 @@ async function loadReports() {
     : { data: [] };
   const booksById = Object.fromEntries((books || []).map((b) => [b.id, b]));
 
+  // Conversación de cada reporte (ver sql/33 de la app): respuestas del equipo
+  // y del usuario después del mensaje original.
+  const reportIds = [...content.map((r) => r.id), ...feedback.map((r) => r.id)];
+  const threads = {};
+  if (reportIds.length) {
+    const { data: msgs, error: msgError } = await supabase
+      .from('report_messages')
+      .select('id, report_kind, report_id, author, body, created_at, read_at')
+      .in('report_id', reportIds)
+      .order('created_at', { ascending: true });
+    if (msgError && msgError.code !== '42P01') throw new Error(msgError.message);
+    for (const m of msgs || []) {
+      const key = `${m.report_kind}:${m.report_id}`;
+      (threads[key] ||= []).push(m);
+    }
+  }
+
   const usernames = await getUsernames(supabase, [
     ...content.map((r) => r.reporter_user_id),
     ...feedback.map((r) => r.user_id),
@@ -108,6 +131,7 @@ async function loadReports() {
     return {
       ...r,
       reporter: usernames[r.reporter_user_id],
+      messages: threads[`content:${r.id}`] || [],
       book: r.content_type === 'book' ? booksById[Number(r.content_id)] : null,
       urgencySuggested: suggested,
       urgencyEffective: effectiveUrgency(r.urgency, suggested),
@@ -119,6 +143,7 @@ async function loadReports() {
     return {
       ...r,
       reporter: usernames[r.user_id],
+      messages: threads[`feedback:${r.id}`] || [],
       imageSignedUrl: r.image_url ? signedByPath[r.image_url] || null : null,
       urgencySuggested: suggested,
       urgencyEffective: effectiveUrgency(r.urgency, suggested),
@@ -139,14 +164,72 @@ function UrgencyBadge({ level, manual }) {
   );
 }
 
+function Thread({ report }) {
+  if (!report.messages.length) return null;
+  return (
+    <ol className="mt-3 space-y-2">
+      {report.messages.map((m) => (
+        <li
+          key={m.id}
+          className={`rounded-lg px-3 py-2 text-sm ${m.author === 'team' ? 'ml-6 bg-blue-50 text-slate-800' : 'mr-6 bg-slate-50 text-slate-700'}`}
+        >
+          <p className="mb-0.5 text-xs text-slate-500">
+            {m.author === 'team' ? 'Equipo' : report.reporter ? `@${report.reporter}` : 'Usuario'} · {formatDate(m.created_at)}
+            {m.author === 'team' && (m.read_at ? ' · leído' : ' · sin leer')}
+          </p>
+          <p className="whitespace-pre-wrap">{m.body}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ReplyForm({ kind, report }) {
+  return (
+    <form action={replyToReport} className="mt-3">
+      <input type="hidden" name="kind" value={kind} />
+      <input type="hidden" name="id" value={report.id} />
+      <textarea
+        name="body"
+        required
+        maxLength={2000}
+        rows={3}
+        placeholder="Escribe la respuesta al usuario (la verá en «Mis reportes» de la app)…"
+        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+      />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="submit" name="next" value="answered" className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800">
+          Responder
+        </button>
+        <button type="submit" name="next" value="needs_info" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100">
+          Responder y pedir más información
+        </button>
+        <button type="submit" name="next" value="reviewed" className="rounded-md border border-green-300 bg-green-50 px-3 py-1.5 text-sm font-medium text-green-900 hover:bg-green-100">
+          Responder y marcar resuelto
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function ReportControls({ kind, report }) {
   const isPending = report.status === 'pending';
+  const isOpen = report.status !== 'reviewed' && report.status !== 'dismissed';
+  const last = report.messages[report.messages.length - 1];
   return (
+    <>
+      <Thread report={report} />
+      {last?.author === 'user' && isPending && (
+        <p className="mt-2 inline-block rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800">
+          El usuario ha respondido
+        </p>
+      )}
+      {isOpen && report.reporter && <ReplyForm kind={kind} report={report} />}
     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
       {isPending ? (
         <>
           <StatusButton kind={kind} id={report.id} status="reviewed" className="bg-slate-900 text-white hover:bg-slate-800">
-            Resuelto
+            Resuelto sin responder
           </StatusButton>
           <StatusButton
             kind={kind}
@@ -162,6 +245,11 @@ function ReportControls({ kind, report }) {
           <span className="text-xs text-slate-500">
             {STATUS_LABEL[report.status] || report.status} · {formatDate(report.reviewed_at)}
           </span>
+          {isOpen ? (
+            <StatusButton kind={kind} id={report.id} status="reviewed" className="border border-slate-300 text-slate-700 hover:bg-slate-100">
+              Marcar resuelto
+            </StatusButton>
+          ) : null}
           <StatusButton kind={kind} id={report.id} status="pending" className="border border-slate-300 text-slate-700 hover:bg-slate-100">
             Reabrir
           </StatusButton>
@@ -188,6 +276,7 @@ function ReportControls({ kind, report }) {
         </button>
       </form>
     </div>
+    </>
   );
 }
 
