@@ -8,7 +8,6 @@ const TABS = [
   { href: '/amazon', label: 'Amazon' },
   { href: '/portadas', label: 'Portadas' },
   { href: '/reportes', label: 'Reportes' },
-  { href: '/ios', label: 'Usuarios iOS' },
   { href: '/estadisticas', label: 'Estadísticas' },
   { href: '/versiones', label: 'Versiones' },
 ];
