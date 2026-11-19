@@ -114,11 +114,10 @@ function GroupCard({ group }) {
         </ConfirmSubmitButton>
         <ConfirmSubmitButton
           formAction={mergeGroup}
-          disabled={blocking}
-          confirmText="Vas a fusionar las fichas marcadas en el principal. No se puede deshacer. ¿Continuar?"
-          className="h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+          confirmText="Se fusionarán en el principal las fichas marcadas. No se puede deshacer."
+          className="h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
         >
-          Fusionar {books.length} en 1
+          Fusionar las marcadas
         </ConfirmSubmitButton>
       </div>
     </form>
@@ -201,7 +200,10 @@ function EditionCard({ edition }) {
   );
 }
 
-export default async function DuplicadosPage() {
+export default async function DuplicadosPage({ searchParams }) {
+  const params = await searchParams;
+  const aviso = typeof params?.aviso === 'string' ? params.aviso : null;
+  const isOk = params?.tipo === 'ok';
   const { groups, editions } = await loadData();
 
   return (
@@ -214,6 +216,17 @@ export default async function DuplicadosPage() {
           lector conserva sus páginas.
         </p>
       </div>
+
+      {aviso && (
+        <div
+          role={isOk ? 'status' : 'alert'}
+          className={`rounded-lg border px-4 py-3 text-sm ${
+            isOk ? 'border-green-200 bg-green-50 text-green-800' : 'border-red-200 bg-red-50 text-red-800'
+          }`}
+        >
+          {aviso}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2">
         <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-semibold">
