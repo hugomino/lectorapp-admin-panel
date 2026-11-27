@@ -6,6 +6,7 @@ import {
   suggestFeedbackUrgency,
   effectiveUrgency,
 } from '@/lib/reportUrgency';
+import { correctionRows } from '@/lib/corrections';
 import { setReportStatus, setReportUrgency, replyToReport } from './actions';
 
 export const dynamic = 'force-dynamic';
@@ -92,7 +93,7 @@ async function loadReports() {
     ...new Set(content.filter((r) => r.content_type === 'book').map((r) => Number(r.content_id))),
   ].filter(Number.isFinite);
   const { data: books } = bookIds.length
-    ? await supabase.from('books').select('id, title, author, isbn, isbn13, cover_url').in('id', bookIds)
+    ? await supabase.from('books').select('id, title, author, isbn, isbn13, cover_url, pages, synopsis').in('id', bookIds)
     : { data: [] };
   const booksById = Object.fromEntries((books || []).map((b) => [b.id, b]));
 
@@ -293,6 +294,39 @@ function StatusButton({ kind, id, status, className, children }) {
   );
 }
 
+// «Datos incorrectos»: qué campos marcó el usuario, el valor actual y el que
+// propone (content_reports.corrections). Los reportes sin correcciones no la muestran.
+function CorrectionsTable({ rows }) {
+  if (!rows.length) return null;
+  return (
+    <table className="mt-3 w-full text-left text-sm">
+      <thead>
+        <tr className="text-xs text-slate-500">
+          <th className="py-1 pr-3 font-medium">Campo</th>
+          <th className="py-1 pr-3 font-medium">Ahora</th>
+          <th className="py-1 font-medium">Propuesto</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.key} className="border-t border-slate-100 align-top">
+            <td className="py-2 pr-3 font-medium text-slate-900">{row.label}</td>
+            <td className="py-2 pr-3 text-slate-600">
+              {row.key === 'cover' && row.current !== '—' ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={row.current} alt="Portada actual" className="h-12 w-8 rounded object-cover" />
+              ) : (
+                row.current
+              )}
+            </td>
+            <td className="py-2 font-medium text-slate-900">{row.proposed}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function ContentReportCard({ report }) {
   const { book } = report;
   return (
@@ -332,6 +366,8 @@ function ContentReportCard({ report }) {
           </p>
         )}
       </div>
+
+      <CorrectionsTable rows={correctionRows(report.corrections, book)} />
 
       <ReportControls kind="content" report={report} />
     </li>
