@@ -1,5 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { defaultPrincipal, groupNotes } from '@/lib/duplicates';
+import { defaultPrincipal, groupNotes, parseManualMerge } from '@/lib/duplicates';
 import ConfirmSubmitButton from '@/components/ConfirmSubmitButton';
 import { mergeGroup, dismissGroup, markEditionReviewed, separateEdition } from './actions';
 
@@ -19,6 +19,147 @@ async function loadData() {
   if (groupsRes.error) throw new Error(groupsRes.error.message);
   if (editionsRes.error) throw new Error(editionsRes.error.message);
   return { groups: groupsRes.data || [], editions: editionsRes.data || [] };
+}
+
+async function loadManualBooks({ primaryId, duplicateIds }) {
+  const supabase = supabaseAdmin();
+  const ids = [primaryId, ...duplicateIds];
+  const { data, error } = await supabase
+    .from('books')
+    .select('id, title, author, isbn, isbn13, cover_url')
+    .in('id', ids);
+  if (error) throw new Error(error.message);
+  const found = new Map((data || []).map((b) => [b.id, b]));
+  const missing = ids.filter((id) => !found.has(id));
+  if (missing.length > 0) {
+    return { error: missing.map((id) => `No existe el libro #${id}`).join('. ') + '.' };
+  }
+  const books = await Promise.all(
+    ids.map(async (id) => {
+      const [readings, ratings] = await Promise.all([
+        supabase.from('reading_progress').select('book_id', { count: 'exact', head: true }).eq('book_id', id),
+        supabase.from('ratings').select('book_id', { count: 'exact', head: true }).eq('book_id', id),
+      ]);
+      if (readings.error) throw new Error(readings.error.message);
+      if (ratings.error) throw new Error(ratings.error.message);
+      return { ...found.get(id), readings: readings.count ?? 0, ratings: ratings.count ?? 0 };
+    }),
+  );
+  return { books };
+}
+
+function ManualBookCard({ book, isPrimary }) {
+  return (
+    <div
+      className={`flex gap-3 rounded-xl border p-3 ${
+        isPrimary ? 'border-slate-900 bg-slate-50' : 'border-slate-200 bg-white'
+      }`}
+    >
+      {book.cover_url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={book.cover_url} alt="" className="h-20 w-14 flex-none rounded border border-slate-200 object-cover" />
+      ) : (
+        <div className="flex h-20 w-14 flex-none items-center justify-center rounded border border-dashed border-slate-300 text-[11px] text-slate-400">
+          Sin portada
+        </div>
+      )}
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          {isPrimary ? 'Se queda' : 'Se fusiona'}
+        </p>
+        <p className="font-semibold text-slate-900">
+          {book.title} <span className="font-normal text-slate-500">#{book.id}</span>
+        </p>
+        <p className="text-sm text-slate-600">{book.author}</p>
+        <p className="text-sm text-slate-600">
+          ISBN <span className="tabular-nums">{book.isbn13 || book.isbn || '—'}</span> · {book.readings} lectura(s) ·{' '}
+          {book.ratings} nota(s)
+        </p>
+      </div>
+    </div>
+  );
+}
+
+async function ManualMerge({ keep, merge }) {
+  const hasInput = Boolean(keep || merge);
+  let selection = null;
+  let result = null;
+  let validationError = null;
+  if (hasInput) {
+    try {
+      selection = parseManualMerge({ keep, merge });
+    } catch (e) {
+      validationError = e.message;
+    }
+    if (selection) result = await loadManualBooks(selection);
+  }
+  const error = validationError || result?.error;
+  const books = result?.books;
+
+  return (
+    <section className="space-y-3">
+      <h2 className="text-lg font-semibold text-slate-900">Fusión manual</h2>
+      <p className="max-w-3xl text-sm text-slate-600">
+        Para duplicados que no se detectan solos (traducciones, ediciones con otro título). Indica los números de
+        libro y revisa las fichas antes de fusionar.
+      </p>
+      <form className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
+        <label className="flex basis-40 flex-col gap-1 text-xs font-medium text-slate-600">
+          Se queda (nº)
+          <input
+            name="quedar"
+            defaultValue={keep}
+            inputMode="numeric"
+            className="h-10 rounded-lg border border-slate-300 px-3 text-sm font-normal text-slate-900"
+          />
+        </label>
+        <label className="flex flex-1 basis-64 flex-col gap-1 text-xs font-medium text-slate-600">
+          Se fusionan (nº, separados por comas)
+          <input
+            name="fusionar"
+            defaultValue={merge}
+            className="h-10 rounded-lg border border-slate-300 px-3 text-sm font-normal text-slate-900"
+          />
+        </label>
+        <button
+          type="submit"
+          className="h-10 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        >
+          Revisar
+        </button>
+      </form>
+
+      {error && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {error}
+        </div>
+      )}
+
+      {books && selection && (
+        <form className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          <input type="hidden" name="primaryId" value={selection.primaryId} />
+          <input type="hidden" name="bookIds" value={books.map((b) => b.id).join(',')} />
+          {selection.duplicateIds.map((id) => (
+            <input key={id} type="hidden" name="include" value={id} />
+          ))}
+          <div className="grid gap-3 md:grid-cols-2">
+            {books.map((b) => (
+              <ManualBookCard key={b.id} book={b} isPrimary={b.id === selection.primaryId} />
+            ))}
+          </div>
+          <div className="flex justify-end">
+            <ConfirmSubmitButton
+              formAction={mergeGroup}
+              confirmText={`Se fusionarán ${selection.duplicateIds.length} ficha(s) en #${selection.primaryId}. No se puede deshacer.`}
+              className="h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
+            >
+              Fusionar en #{selection.primaryId}
+            </ConfirmSubmitButton>
+          </div>
+        </form>
+      )}
+    </section>
+  );
 }
 
 function GroupCard({ group }) {
@@ -204,6 +345,8 @@ export default async function DuplicadosPage({ searchParams }) {
   const params = await searchParams;
   const aviso = typeof params?.aviso === 'string' ? params.aviso : null;
   const isOk = params?.tipo === 'ok';
+  const keep = typeof params?.quedar === 'string' ? params.quedar : '';
+  const merge = typeof params?.fusionar === 'string' ? params.fusionar : '';
   const { groups, editions } = await loadData();
 
   return (
@@ -227,6 +370,8 @@ export default async function DuplicadosPage({ searchParams }) {
           {aviso}
         </div>
       )}
+
+      <ManualMerge keep={keep} merge={merge} />
 
       <div className="flex flex-wrap gap-2">
         <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-semibold">
