@@ -311,7 +311,7 @@ function CorrectionsTable({ rows }) {
         {rows.map((row) => (
           <tr key={row.key} className="border-t border-slate-100 align-top">
             <td className="py-2 pr-3 font-medium text-slate-900">{row.label}</td>
-            <td className="py-2 pr-3 text-slate-600">
+            <td className="break-words py-2 pr-3 text-slate-600">
               {row.key === 'cover' && row.current !== '—' ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={row.current} alt="Portada actual" className="h-12 w-8 rounded object-cover" />
@@ -319,7 +319,7 @@ function CorrectionsTable({ rows }) {
                 row.current
               )}
             </td>
-            <td className="py-2 font-medium text-slate-900">{row.proposed}</td>
+            <td className="break-words py-2 font-medium text-slate-900">{row.proposed}</td>
           </tr>
         ))}
       </tbody>

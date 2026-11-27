@@ -77,5 +77,10 @@ export async function separateEdition(formData) {
   });
   if (error) return finish(error.message, 'error');
 
-  return finish(`Edición separada en el libro #${data}.`, 'ok');
+  // El libro nuevo queda sin confirmar: hasta confirmarlo, la RLS se lo oculta
+  // a los lectores que se movieron a él (solo lo ve quien añadió la edición).
+  return finish(
+    `Edición separada en el libro #${data}. Confírmalo en Verificación: hasta entonces solo lo ve quien añadió la edición.`,
+    'ok',
+  );
 }
