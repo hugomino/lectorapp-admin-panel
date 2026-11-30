@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import {
   URGENCY_LEVELS,
@@ -7,6 +8,7 @@ import {
   effectiveUrgency,
 } from '@/lib/reportUrgency';
 import { correctionRows } from '@/lib/corrections';
+import { userUrl } from '@/lib/users';
 import { setReportStatus, setReportUrgency, replyToReport } from './actions';
 
 export const dynamic = 'force-dynamic';
@@ -93,7 +95,7 @@ async function loadReports() {
     ...new Set(content.filter((r) => r.content_type === 'book').map((r) => Number(r.content_id))),
   ].filter(Number.isFinite);
   const { data: books } = bookIds.length
-    ? await supabase.from('books').select('id, title, author, isbn, isbn13, cover_url, pages, synopsis').in('id', bookIds)
+    ? await supabase.from('books').select('id, title, author, isbn, isbn13, cover_url, pages, synopsis, added_by').in('id', bookIds)
     : { data: [] };
   const booksById = Object.fromEntries((books || []).map((b) => [b.id, b]));
 
@@ -117,6 +119,7 @@ async function loadReports() {
   const usernames = await getUsernames(supabase, [
     ...content.map((r) => r.reporter_user_id),
     ...feedback.map((r) => r.user_id),
+    ...(books || []).map((b) => b.added_by),
   ]);
 
   // Bucket privado: image_url guarda la ruta, hay que firmar una URL temporal.
@@ -128,12 +131,14 @@ async function loadReports() {
   }
 
   const contentItems = content.map((r) => {
+    const book = r.content_type === 'book' ? booksById[Number(r.content_id)] : null;
     const suggested = suggestContentUrgency(r.reason, pendingPerContent[`${r.content_type}:${r.content_id}`] || 1);
     return {
       ...r,
       reporter: usernames[r.reporter_user_id],
       messages: threads[`content:${r.id}`] || [],
-      book: r.content_type === 'book' ? booksById[Number(r.content_id)] : null,
+      book,
+      addedByName: book ? usernames[book.added_by] : null,
       urgencySuggested: suggested,
       urgencyEffective: effectiveUrgency(r.urgency, suggested),
     };
@@ -358,6 +363,18 @@ function ContentReportCard({ report }) {
               <p className="mt-0.5 text-xs text-slate-500">
                 #{book.id} · ISBN: {book.isbn13 || book.isbn || '—'}
               </p>
+              {/* Quién añadió el libro, que no es quien lo reporta. */}
+              {report.addedByName && (
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Añadido por{' '}
+                  <Link
+                    href={userUrl(book.added_by)}
+                    className="font-medium text-slate-700 underline underline-offset-2 hover:text-slate-900"
+                  >
+                    @{report.addedByName}
+                  </Link>
+                </p>
+              )}
             </div>
           </>
         ) : (
