@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import VerifyBookForm from '@/components/VerifyBookForm';
 import { verifyBook, rejectBook, correctAmazonLink } from './actions';
+import { AMAZON_LINK_PLACEHOLDER } from '@/lib/amazonUrl';
 
 export const dynamic = 'force-dynamic';
 
@@ -79,7 +80,7 @@ export default async function PanelPage({ searchParams }) {
                   <input
                     type="text"
                     name="affiliateUrl"
-                    placeholder="https://www.amazon.es/dp/XXXXXXXXXX?tag=hugomino0a-21"
+                    placeholder={AMAZON_LINK_PLACEHOLDER}
                     className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm"
                   />
                   <button

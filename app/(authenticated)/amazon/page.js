@@ -3,6 +3,7 @@ import IsbnCheck from '@/components/IsbnCheck';
 import { coverOrigin } from '@/lib/coverOrigin';
 import { requestEnrichRun, saveManualAffiliateLink, chooseCover } from './actions';
 import { isRunningStale } from './stale';
+import { AMAZON_LINK_PLACEHOLDER } from '@/lib/amazonUrl';
 
 export const dynamic = 'force-dynamic';
 
@@ -201,7 +202,7 @@ function BookCard({ book, linkValue, note }) {
             type="text"
             name="affiliateUrl"
             defaultValue={linkValue}
-            placeholder="https://www.amazon.es/dp/XXXXXXXXXX?tag=hugomino0a-21"
+            placeholder={AMAZON_LINK_PLACEHOLDER}
             className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm"
           />
           <button

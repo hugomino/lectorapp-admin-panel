@@ -4,6 +4,8 @@ import ConfirmSubmitButton from '@/components/ConfirmSubmitButton';
 import { coverOrigin } from '@/lib/coverOrigin';
 import { manualCoverFilter } from '@/lib/manualCoverFilter';
 import { reviewCover, confirmManualCovers, changeAmazonLink } from './actions';
+import { AMAZON_LINK_PLACEHOLDER } from '@/lib/amazonUrl';
+import AmazonProductLink from '@/components/AmazonProductLink';
 
 export const dynamic = 'force-dynamic';
 
@@ -201,9 +203,7 @@ function CoverCard({ book }) {
           <p className="mt-1 truncate text-xs text-slate-500">
             <span className="font-medium">Enlace de Amazon: </span>
             {book.affiliate_url ? (
-              <a href={book.affiliate_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">
-                {book.affiliate_url}
-              </a>
+              <AmazonProductLink url={book.affiliate_url} />
             ) : (
               'sin enlace'
             )}
@@ -275,7 +275,7 @@ function CoverCard({ book }) {
               type="text"
               name="affiliateUrl"
               defaultValue={book.affiliate_url || ''}
-              placeholder="https://www.amazon.es/dp/XXXXXXXXXX?tag=hugomino0a-21"
+              placeholder={AMAZON_LINK_PLACEHOLDER}
               className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm"
             />
             <button

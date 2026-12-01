@@ -7,6 +7,7 @@ const { chromium } = require('playwright');
 const { createClient } = require('@supabase/supabase-js');
 const { toHighResCover } = require('./coverUrl');
 const { readProductPage } = require('./productPage');
+const { untaggedProductUrl } = require('./amazonUrl');
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -157,9 +158,18 @@ async function enrichBook(page, book) {
 }
 
 // Libros con enlace pegado a mano por el admin (porque el ISBN estaba mal o Amazon no lo encontraba):
-// en vez de buscar por ISBN se abre ese enlace y se lee de su ficha. El enlace de afiliado no se toca.
+// en vez de buscar por ISBN se abre su ficha, SIN la etiqueta (con ella sería un clic propio). El enlace no se toca.
 async function enrichBookFromLink(page, book) {
-  const result = await readProductPage(page, book.affiliate_url);
+  const productUrl = untaggedProductUrl(book.affiliate_url);
+  if (!productUrl) {
+    return {
+      failed: true,
+      permanent: false,
+      reason: 'el enlace no es una ficha de amazon.es (los enlaces cortos no se abren); pega la dirección completa',
+    };
+  }
+
+  const result = await readProductPage(page, productUrl);
   if (result.error) {
     // No permanente: el admin puede corregir el enlace, o el captcha puede ser puntual.
     return { failed: true, permanent: false, reason: result.error };

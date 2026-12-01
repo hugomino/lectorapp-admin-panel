@@ -1,5 +1,5 @@
 // Lee título, autor y portada de una ficha de producto de Amazon a partir del
-// enlace que pega el admin (sigue los enlaces cortos amzn.to / link.amazon).
+// enlace del libro (siempre la ficha de amazon.es sin etiqueta: ver amazonUrl.js).
 // Es el equivalente a lo que se saca de la tarjeta de la búsqueda por ISBN.
 const { toHighResCover } = require('./coverUrl');
 const { toIsbn13 } = require('./isbn');

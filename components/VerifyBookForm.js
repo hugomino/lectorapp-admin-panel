@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import IsbnCheck from '@/components/IsbnCheck';
+import AmazonProductLink from '@/components/AmazonProductLink';
 
 function normalize(value) {
   return (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -114,9 +115,7 @@ export default function VerifyBookForm({ book, verifyBook }) {
             <div className="col-span-2 truncate">
               <dt className="inline font-medium">Afiliado: </dt>
               <dd className="inline">
-                <a href={book.affiliate_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">
-                  {book.affiliate_url}
-                </a>
+                <AmazonProductLink url={book.affiliate_url} />
               </dd>
             </div>
           )}
