@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { SESSION_COOKIE, verifySessionToken } from './lib/session';
+import { publicUrl } from './lib/publicUrl';
 
 const PUBLIC_PATHS = ['/login', '/api/login'];
 
@@ -13,7 +14,7 @@ export async function middleware(request) {
   const valid = await verifySessionToken(token, process.env.ADMIN_SESSION_SECRET);
 
   if (!valid) {
-    const loginUrl = new URL('/login', request.url);
+    const loginUrl = publicUrl('/login', request);
     return NextResponse.redirect(loginUrl);
   }
 
