@@ -1,5 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { parseManualMerge, METHOD_LABELS } from '@/lib/duplicates';
+import { parseManualMerge, METHOD_LABELS, comparisonRows } from '@/lib/duplicates';
 import ConfirmSubmitButton from '@/components/ConfirmSubmitButton';
 import {
   mergeGroup,
@@ -178,20 +178,6 @@ async function ManualMerge({ keep, merge }) {
   );
 }
 
-function Cover({ url, small = false }) {
-  const size = small ? 'h-16 w-11' : 'h-20 w-14';
-  return url ? (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={url} alt="" className={`${size} flex-none rounded border border-slate-200 object-cover`} />
-  ) : (
-    <div
-      className={`${size} flex flex-none items-center justify-center rounded border border-dashed border-slate-300 text-[10px] text-slate-400`}
-    >
-      Sin portada
-    </div>
-  );
-}
-
 // Unión automática: lo que haría la pasada ahora mismo (simulacro).
 function AutoMergeSection({ groups }) {
   const fichas = groups.reduce((n, g) => n + (g.duplicate_ids?.length || 0), 0);
@@ -244,22 +230,88 @@ function AutoMergeSection({ groups }) {
   );
 }
 
-function PairBook({ book, suggested }) {
+// Cabecera de cada ficha en la comparación: portada grande y número.
+function PairHeader({ book, suggested }) {
+  const cover = book.cover_large_url || book.cover_url;
   return (
-    <div className={`flex min-w-0 flex-1 basis-72 gap-3 rounded-lg border p-3 ${suggested ? 'border-slate-900' : 'border-slate-200'}`}>
-      <Cover url={book.cover_url} small />
-      <div className="min-w-0 space-y-0.5 text-sm">
-        <p className="font-semibold text-slate-900">
-          {book.title} <span className="font-normal text-slate-500">#{book.id}</span>
-          {!book.confirmed && <span className="ml-2 text-xs font-normal text-amber-700">sin confirmar</span>}
-        </p>
-        <p className="text-slate-600">{book.author}</p>
-        <p className="text-slate-500">
-          ISBN <span className="tabular-nums">{book.isbn || '—'}</span>
-          {book.language ? ` · ${book.language}` : ''} · {book.pages ?? '—'} págs · {book.readers} lector(es) ·{' '}
-          {book.ratings} nota(s)
-        </p>
+    <th scope="col" className={`w-[38%] p-3 text-left align-top font-normal ${suggested ? 'bg-slate-50' : ''}`}>
+      <div className="flex gap-3">
+        {cover ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={cover} alt={`Portada de ${book.title}`} className="h-36 w-24 flex-none rounded border border-slate-200 object-cover" />
+        ) : (
+          <div className="flex h-36 w-24 flex-none items-center justify-center rounded border border-dashed border-slate-300 text-[11px] text-slate-400">
+            Sin portada
+          </div>
+        )}
+        <div className="min-w-0 space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Libro #{book.id}</p>
+          {suggested && (
+            <p className="inline-block rounded-full bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white">
+              Se sugiere conservar
+            </p>
+          )}
+          {book.affiliate_url && (
+            <p>
+              <a href={book.affiliate_url} target="_blank" rel="noreferrer" className="text-xs text-slate-500 underline hover:text-slate-800">
+                Ver en Amazon
+              </a>
+            </p>
+          )}
+        </div>
       </div>
+    </th>
+  );
+}
+
+// Tabla lado a lado: lo que no coincide va resaltado.
+function PairComparison({ a, b, suggested }) {
+  const rows = comparisonRows(a, b);
+  const synopsis = [a, b].some((x) => x.synopsis);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[640px] border-collapse text-sm">
+        <thead>
+          <tr className="border-b border-slate-100">
+            <th scope="col" className="w-[24%] p-3" />
+            <PairHeader book={a} suggested={suggested === a.id} />
+            <PairHeader book={b} suggested={suggested === b.id} />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.label} className={`border-t border-slate-100 ${r.differs ? 'bg-amber-50' : ''}`}>
+              <th scope="row" className="px-3 py-1.5 text-left text-xs font-medium text-slate-500">
+                {r.label}
+                {r.differs && <span className="ml-1.5 text-amber-700">≠</span>}
+              </th>
+              <td className={`px-3 py-1.5 ${r.label === 'Título' ? 'font-semibold text-slate-900' : 'text-slate-700'} ${r.info ? 'tabular-nums' : ''}`}>
+                {r.a}
+              </td>
+              <td className={`px-3 py-1.5 ${r.label === 'Título' ? 'font-semibold text-slate-900' : 'text-slate-700'} ${r.info ? 'tabular-nums' : ''}`}>
+                {r.b}
+              </td>
+            </tr>
+          ))}
+          {synopsis && (
+            <tr className="border-t border-slate-100 align-top">
+              <th scope="row" className="px-3 py-1.5 text-left text-xs font-medium text-slate-500">Sinopsis</th>
+              {[a, b].map((x) => (
+                <td key={x.id} className="px-3 py-1.5 text-xs leading-[18px] text-slate-600">
+                  {x.synopsis ? (
+                    <details>
+                      <summary className="cursor-pointer">{x.synopsis.slice(0, 90)}…</summary>
+                      <p className="mt-1">{x.synopsis}</p>
+                    </details>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              ))}
+            </tr>
+          )}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -276,10 +328,7 @@ function ReviewCard({ item }) {
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div className="flex flex-wrap gap-3 p-4">
-        <PairBook book={a} suggested={suggested === a.id} />
-        <PairBook book={b} suggested={suggested === b.id} />
-      </div>
+      <PairComparison a={a} b={b} suggested={suggested} />
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 bg-slate-50 px-4 py-3">
         <div className="flex-1 basis-80 space-y-0.5 text-[13px] leading-[19px]">
           <p className="text-slate-700">
@@ -518,7 +567,8 @@ export default async function DuplicadosPage({ searchParams }) {
         <h2 className="text-lg font-semibold text-slate-900">Para revisar</h2>
         <p className="max-w-3xl text-sm text-slate-600">
           Parejas que se parecen pero no son seguras (otro tomo de la saga, otro autor, títulos distintos, páginas
-          muy distintas…). El recuadro oscuro es el libro que se sugiere conservar: el de más lectores.
+          muy distintas…). Cada pareja se ve lado a lado; lo que no coincide va en amarillo. Se sugiere conservar el
+          libro con más lectores.
         </p>
         {queue.length === 0 ? (
           <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
