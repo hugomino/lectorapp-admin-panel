@@ -3,7 +3,18 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { parseMergeSelection, conflictMessage, avisoUrl, toIds } from '@/lib/duplicates';
+import {
+  parseMergeSelection,
+  parsePairSelection,
+  parseLogId,
+  conflictMessage,
+  mergedMessage,
+  automergeMessage,
+  undoMessage,
+  friendlyDbError,
+  avisoUrl,
+  toIds,
+} from '@/lib/duplicates';
 
 // Next oculta los errores lanzados desde acciones de servidor en producción,
 // así que cada acción termina en un redirect con el aviso en la URL.
@@ -18,8 +29,20 @@ function parseEditionId(formData) {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-// Fusiona el principal con las fichas marcadas (un grupo puede mezclar
-// duplicados reales con libros distintos, así que no se fusiona todo el grupo).
+// Une con registro (sql/58): toda unión se puede deshacer desde el historial.
+async function mergeLogged({ primaryId, duplicateIds }, method, reasons = []) {
+  const { data, error } = await supabaseAdmin().rpc('merge_books_logged', {
+    p_primary: primaryId,
+    p_duplicates: duplicateIds,
+    p_method: method,
+    p_reasons: reasons,
+  });
+  if (error) return finish(friendlyDbError(error.message), 'error');
+  if (data?.status === 'conflict') return finish(conflictMessage(data), 'error');
+  return finish(mergedMessage(data, primaryId), 'ok');
+}
+
+// Fusión manual por número de libro.
 export async function mergeGroup(formData) {
   let selection;
   try {
@@ -31,26 +54,60 @@ export async function mergeGroup(formData) {
   } catch (e) {
     return finish(e.message, 'error');
   }
-  const { primaryId, duplicateIds } = selection;
-
-  const { data, error } = await supabaseAdmin().rpc('merge_books', {
-    p_primary: primaryId,
-    p_duplicates: duplicateIds,
-  });
-  if (error) return finish(error.message, 'error');
-  if (data?.status === 'conflict') return finish(conflictMessage(data), 'error');
-
-  return finish(`Fusionado en #${primaryId}: ${data?.moved_readings ?? 0} lecturas movidas.`, 'ok');
+  return mergeLogged(selection, 'manual');
 }
 
-export async function dismissGroup(formData) {
-  const bookIds = toIds(formData.get('bookIds'));
-  if (bookIds.length < 2) return finish('Grupo no válido.', 'error');
+// Cola de revisión: «Unir» con un clic (se queda el libro del botón pulsado).
+export async function mergePair(formData) {
+  let selection;
+  try {
+    selection = parsePairSelection({ pair: formData.get('pair'), primaryId: formData.get('primaryId') });
+  } catch (e) {
+    return finish(e.message, 'error');
+  }
+  const reasons = toReasons(formData.get('reasons'));
+  return mergeLogged(selection, 'revision', reasons);
+}
 
-  const { error } = await supabaseAdmin().rpc('dismiss_duplicate_group', { p_book_ids: bookIds });
-  if (error) return finish(error.message, 'error');
+// Cola de revisión: «No son el mismo libro».
+export async function dismissPair(formData) {
+  const ids = [...new Set(toIds(formData.get('pair')))];
+  if (ids.length !== 2) return finish('Pareja no válida.', 'error');
 
-  return finish('Grupo descartado.', 'ok');
+  const { error } = await supabaseAdmin().rpc('dismiss_edition_pair', { p_book_a: ids[0], p_book_b: ids[1] });
+  if (error) return finish(friendlyDbError(error.message), 'error');
+
+  return finish('Descartado: no se volverá a proponer.', 'ok');
+}
+
+// Pasada automática a demanda (solo une los grupos de confianza alta).
+export async function runAutomerge() {
+  const { data, error } = await supabaseAdmin().rpc('run_edition_automerge', { p_apply: true });
+  if (error) return finish(friendlyDbError(error.message), 'error');
+  const ok = data?.mode === 'aplicado' && !(data.errors?.length > 0);
+  return finish(automergeMessage(data), ok ? 'ok' : 'error');
+}
+
+// Historial: deshacer una unión.
+export async function undoMerge(formData) {
+  let logId;
+  try {
+    logId = parseLogId(formData.get('logId'));
+  } catch (e) {
+    return finish(e.message, 'error');
+  }
+  const { data, error } = await supabaseAdmin().rpc('unmerge_books', { p_log_id: logId });
+  if (error) return finish(friendlyDbError(error.message), 'error');
+  return finish(undoMessage(data), 'ok');
+}
+
+function toReasons(value) {
+  try {
+    const parsed = JSON.parse(String(value ?? '[]'));
+    return Array.isArray(parsed) ? parsed.map(String).slice(0, 10) : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function markEditionReviewed(formData) {

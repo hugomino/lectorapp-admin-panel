@@ -1,7 +1,15 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { defaultPrincipal, groupNotes, parseManualMerge } from '@/lib/duplicates';
+import { parseManualMerge, METHOD_LABELS } from '@/lib/duplicates';
 import ConfirmSubmitButton from '@/components/ConfirmSubmitButton';
-import { mergeGroup, dismissGroup, markEditionReviewed, separateEdition } from './actions';
+import {
+  mergeGroup,
+  mergePair,
+  dismissPair,
+  runAutomerge,
+  undoMerge,
+  markEditionReviewed,
+  separateEdition,
+} from './actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,13 +20,21 @@ function formatDate(value) {
 
 async function loadData() {
   const supabase = supabaseAdmin();
-  const [groupsRes, editionsRes] = await Promise.all([
-    supabase.rpc('duplicate_book_groups'),
+  const [autoRes, queueRes, historyRes, editionsRes] = await Promise.all([
+    supabase.rpc('run_edition_automerge', { p_apply: false }),
+    supabase.rpc('edition_review_queue'),
+    supabase.rpc('list_book_merges', { p_limit: 30 }),
     supabase.rpc('list_new_editions'),
   ]);
-  if (groupsRes.error) throw new Error(groupsRes.error.message);
-  if (editionsRes.error) throw new Error(editionsRes.error.message);
-  return { groups: groupsRes.data || [], editions: editionsRes.data || [] };
+  for (const res of [autoRes, queueRes, historyRes, editionsRes]) {
+    if (res.error) throw new Error(res.error.message);
+  }
+  return {
+    autoGroups: autoRes.data?.groups || [],
+    queue: queueRes.data || [],
+    history: historyRes.data || [],
+    editions: editionsRes.data || [],
+  };
 }
 
 async function loadManualBooks({ primaryId, duplicateIds }) {
@@ -150,7 +166,7 @@ async function ManualMerge({ keep, merge }) {
           <div className="flex justify-end">
             <ConfirmSubmitButton
               formAction={mergeGroup}
-              confirmText={`Se fusionarán ${selection.duplicateIds.length} ficha(s) en #${selection.primaryId}. No se puede deshacer.`}
+              confirmText={`Se fusionarán ${selection.duplicateIds.length} ficha(s) en #${selection.primaryId}. Se podrá deshacer desde el historial.`}
               className="h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
             >
               Fusionar en #{selection.primaryId}
@@ -162,106 +178,219 @@ async function ManualMerge({ keep, merge }) {
   );
 }
 
-function GroupCard({ group }) {
-  const books = [...group.books].sort((a, b) => a.id - b.id);
-  const principalId = defaultPrincipal(books);
-  const { blocking, notes } = groupNotes(group, principalId);
-  const bookIds = group.book_ids.join(',');
-  const principal = books.find((b) => b.id === principalId) || books[0];
+function Cover({ url, small = false }) {
+  const size = small ? 'h-16 w-11' : 'h-20 w-14';
+  return url ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt="" className={`${size} flex-none rounded border border-slate-200 object-cover`} />
+  ) : (
+    <div
+      className={`${size} flex flex-none items-center justify-center rounded border border-dashed border-slate-300 text-[10px] text-slate-400`}
+    >
+      Sin portada
+    </div>
+  );
+}
+
+// Unión automática: lo que haría la pasada ahora mismo (simulacro).
+function AutoMergeSection({ groups }) {
+  const fichas = groups.reduce((n, g) => n + (g.duplicate_ids?.length || 0), 0);
+  return (
+    <section className="space-y-3">
+      <h2 className="text-lg font-semibold text-slate-900">Unión automática</h2>
+      <p className="max-w-3xl text-sm text-slate-600">
+        Solo entran los casos seguros: mismo título y mismo autor (o mismo ISBN), todas las fichas confirmadas, sin
+        estuches ni colecciones, páginas compatibles y nadie con dos lecturas abiertas. Cada unión queda en el
+        historial y se puede deshacer.
+      </p>
+      {groups.length === 0 ? (
+        <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
+          Ahora mismo no hay nada que unir solo.
+        </p>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <ul className="divide-y divide-slate-100">
+            {groups.map((g) => (
+              <li key={g.primary_id} className="px-5 py-3 text-sm">
+                {g.books.map((b, i) => (
+                  <span key={b.id} className={i === 0 ? 'font-semibold text-slate-900' : 'text-slate-600'}>
+                    {i > 0 && <span className="px-1.5 text-slate-400">←</span>}
+                    {b.title} <span className="font-normal text-slate-500">#{b.id}</span>
+                    <span className="font-normal text-slate-400">
+                      {' '}
+                      ({b.pages ?? '—'} págs · {b.readers} lector/es)
+                    </span>
+                  </span>
+                ))}
+                <span className="ml-2 text-slate-500">· {g.books[0]?.author}</span>
+              </li>
+            ))}
+          </ul>
+          <form className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50 px-5 py-3.5">
+            <p className="text-[13px] text-slate-600">
+              {groups.length} grupo(s): {fichas} ficha(s) pasarán a ser ediciones de la primera de su fila.
+            </p>
+            <ConfirmSubmitButton
+              formAction={runAutomerge}
+              confirmText={`Se unirán ${groups.length} grupo(s). Cada unión se podrá deshacer desde el historial. ¿Continuar?`}
+              className="h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
+            >
+              Unir ahora
+            </ConfirmSubmitButton>
+          </form>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function PairBook({ book, suggested }) {
+  return (
+    <div className={`flex min-w-0 flex-1 basis-72 gap-3 rounded-lg border p-3 ${suggested ? 'border-slate-900' : 'border-slate-200'}`}>
+      <Cover url={book.cover_url} small />
+      <div className="min-w-0 space-y-0.5 text-sm">
+        <p className="font-semibold text-slate-900">
+          {book.title} <span className="font-normal text-slate-500">#{book.id}</span>
+          {!book.confirmed && <span className="ml-2 text-xs font-normal text-amber-700">sin confirmar</span>}
+        </p>
+        <p className="text-slate-600">{book.author}</p>
+        <p className="text-slate-500">
+          ISBN <span className="tabular-nums">{book.isbn || '—'}</span>
+          {book.language ? ` · ${book.language}` : ''} · {book.pages ?? '—'} págs · {book.readers} lector(es) ·{' '}
+          {book.ratings} nota(s)
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// Una pareja dudosa: un clic para unir (se queda el sugerido u otro) o descartar.
+function ReviewCard({ item }) {
+  const [a, b] = item.books;
+  const suggested = item.suggested_primary;
+  const other = suggested === a.id ? b : a;
+  const keep = suggested === a.id ? a : b;
+  const pair = item.book_ids.join(',');
+  const blocked = item.open_reading_users > 0;
+  const reasons = JSON.stringify(item.reasons || []);
 
   return (
-    <form className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <input type="hidden" name="bookIds" value={bookIds} />
-
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-slate-100 px-5 py-4">
-        <h2 className="text-base font-semibold text-slate-900">{principal.title}</h2>
-        <span className="text-sm text-slate-500">
-          {principal.author} · {books.length} fichas
-        </span>
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div className="flex flex-wrap gap-3 p-4">
+        <PairBook book={a} suggested={suggested === a.id} />
+        <PairBook book={b} suggested={suggested === b.id} />
       </div>
-
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[820px] border-collapse text-sm">
-          <thead>
-            <tr className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-              <th className="px-5 py-2.5">Principal</th>
-              <th className="px-2 py-2.5">Incluir</th>
-              <th className="px-2 py-2.5">Ficha</th>
-              <th className="px-2 py-2.5">ISBN</th>
-              <th className="px-2 py-2.5 text-right">Págs</th>
-              <th className="px-2 py-2.5 text-right">Lectores</th>
-              <th className="px-2 py-2.5 text-right">Valoraciones</th>
-              <th className="py-2.5 pl-2 pr-5">Sinopsis</th>
-            </tr>
-          </thead>
-          <tbody>
-            {books.map((b) => (
-              <tr key={b.id} className="border-t border-slate-100">
-                <td className="px-5 py-2">
-                  <input
-                    type="radio"
-                    name="primaryId"
-                    value={b.id}
-                    defaultChecked={b.id === principalId}
-                    aria-label={`Elegir #${b.id} como principal`}
-                    className="h-4 w-4 accent-slate-900"
-                  />
-                </td>
-                <td className="px-2 py-2">
-                  <input
-                    type="checkbox"
-                    name="include"
-                    value={b.id}
-                    defaultChecked
-                    aria-label={`Incluir #${b.id} en la fusión`}
-                    className="h-4 w-4 accent-slate-900"
-                  />
-                </td>
-                <td className="px-2 py-2">
-                  <span className="font-medium text-slate-900">{b.title}</span>{' '}
-                  <span className="text-slate-500">#{b.id}</span>
-                  {!b.confirmed && <span className="ml-2 text-xs text-amber-700">sin confirmar</span>}
-                </td>
-                <td className="px-2 py-2 tabular-nums text-slate-600">{b.isbn || '—'}</td>
-                <td className="px-2 py-2 text-right tabular-nums">{b.pages ?? '—'}</td>
-                <td className="px-2 py-2 text-right tabular-nums">{b.readers}</td>
-                <td className="px-2 py-2 text-right tabular-nums">{b.ratings}</td>
-                <td className="py-2 pl-2 pr-5 text-slate-600">{b.has_synopsis ? 'Sí' : 'No'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 bg-slate-50 px-5 py-3.5">
-        <div
-          className={`flex-1 basis-80 space-y-1 text-[13px] leading-[19px] ${
-            blocking ? 'text-red-700' : 'text-slate-600'
-          }`}
-        >
-          {notes.map((note) => (
-            <p key={note}>{note}</p>
-          ))}
-          <p className="text-slate-500">
-            Deja «Incluir» marcado solo en las fichas que son el mismo libro; el principal siempre entra.
+      <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 bg-slate-50 px-4 py-3">
+        <div className="flex-1 basis-80 space-y-0.5 text-[13px] leading-[19px]">
+          <p className="text-slate-700">
+            <span className="font-medium">Se parecen:</span> {(item.signals || []).join(' · ') || '—'}
           </p>
+          <p className="text-amber-800">
+            <span className="font-medium">Por qué no se une solo:</span> {(item.reasons || []).join(' · ')}
+          </p>
+          {blocked && (
+            <p className="text-red-700">
+              {item.open_reading_users} lector(es) tienen las dos abiertas: hay que resolverlo antes de unir.
+            </p>
+          )}
         </div>
-        <ConfirmSubmitButton
-          formAction={dismissGroup}
-          confirmText="¿Descartar este grupo? No se volverá a sugerir."
-          className="h-10 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-        >
-          No son el mismo libro
-        </ConfirmSubmitButton>
-        <ConfirmSubmitButton
-          formAction={mergeGroup}
-          confirmText="Se fusionarán en el principal las fichas marcadas. No se puede deshacer."
-          className="h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
-        >
-          Fusionar las marcadas
-        </ConfirmSubmitButton>
+        {/* Un formulario por botón: el valor del botón pulsado no llega a la acción del servidor. */}
+        <form>
+          <input type="hidden" name="pair" value={pair} />
+          <ConfirmSubmitButton
+            formAction={dismissPair}
+            confirmText="¿No son el mismo libro? No se volverá a proponer."
+            className="h-10 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            No son el mismo libro
+          </ConfirmSubmitButton>
+        </form>
+        {[other, keep].map((book) => (
+          <form key={book.id}>
+            <input type="hidden" name="pair" value={pair} />
+            <input type="hidden" name="primaryId" value={book.id} />
+            <input type="hidden" name="reasons" value={reasons} />
+            <button
+              type="submit"
+              formAction={mergePair}
+              disabled={blocked}
+              className={
+                book.id === keep.id
+                  ? 'h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-40'
+                  : 'h-10 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40'
+              }
+            >
+              Unir (se queda #{book.id})
+            </button>
+          </form>
+        ))}
       </div>
-    </form>
+    </div>
+  );
+}
+
+function HistorySection({ history }) {
+  return (
+    <section className="space-y-3 pt-4">
+      <h2 className="text-lg font-semibold text-slate-900">Historial de uniones</h2>
+      <p className="max-w-3xl text-sm text-slate-600">
+        Todas las uniones desde que existe el registro. «Deshacer» devuelve las fichas, lecturas, valoraciones y
+        reportes a como estaban; lo que los lectores hayan hecho después en el libro que se quedó, se queda allí.
+        Las uniones anteriores al registro no se pueden deshacer desde aquí.
+      </p>
+      {history.length === 0 ? (
+        <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">Todavía no hay uniones registradas.</p>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full min-w-[760px] border-collapse text-sm">
+            <thead>
+              <tr className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <th className="px-5 py-2.5">Fecha</th>
+                <th className="px-2 py-2.5">Tipo</th>
+                <th className="px-2 py-2.5">Se quedó</th>
+                <th className="px-2 py-2.5">Se unieron</th>
+                <th className="py-2.5 pl-2 pr-5 text-right"> </th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((h) => {
+                const byId = new Map((h.books || []).map((b) => [Number(b.id), b]));
+                const primary = byId.get(Number(h.primary_book_id));
+                return (
+                  <tr key={h.id} className="border-t border-slate-100 align-top">
+                    <td className="px-5 py-2 text-slate-600">{formatDate(h.merged_at)}</td>
+                    <td className="px-2 py-2 text-slate-600">{METHOD_LABELS[h.method] || h.method}</td>
+                    <td className="px-2 py-2">
+                      <span className="font-medium text-slate-900">{primary?.title || '—'}</span>{' '}
+                      <span className="text-slate-500">#{h.primary_book_id}</span>
+                    </td>
+                    <td className="px-2 py-2 text-slate-600">
+                      {(h.duplicate_ids || []).map((id) => `#${id}`).join(', ')}
+                    </td>
+                    <td className="py-2 pl-2 pr-5 text-right">
+                      {h.undone_at ? (
+                        <span className="text-xs text-slate-500">Deshecha {formatDate(h.undone_at)}</span>
+                      ) : (
+                        <form>
+                          <input type="hidden" name="logId" value={h.id} />
+                          <ConfirmSubmitButton
+                            formAction={undoMerge}
+                            confirmText="Se separarán otra vez estas fichas y no se volverán a proponer. ¿Deshacer la unión?"
+                            className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            Deshacer
+                          </ConfirmSubmitButton>
+                        </form>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -347,16 +476,16 @@ export default async function DuplicadosPage({ searchParams }) {
   const isOk = params?.tipo === 'ok';
   const keep = typeof params?.quedar === 'string' ? params.quedar : '';
   const merge = typeof params?.fusionar === 'string' ? params.fusionar : '';
-  const { groups, editions } = await loadData();
+  const { autoGroups, queue, history, editions } = await loadData();
 
   return (
     <div className="space-y-6">
       <div className="space-y-1.5">
         <h1 className="text-2xl font-bold text-slate-900">Duplicados</h1>
         <p className="max-w-3xl text-sm leading-[21px] text-slate-600">
-          Libros con el mismo título y autor. Marca cuál se queda como principal (su ficha es la que se ve) y
-          fusiona. Los demás pasan a ser ediciones suyas: lecturas y valoraciones se mueven al principal y cada
-          lector conserva sus páginas.
+          Libros repetidos que pasan a ser ediciones de una misma obra. Los casos seguros se unen solos; los
+          dudosos esperan aquí a un clic. Al unir, lecturas y valoraciones se mueven al libro que se queda y cada
+          lector conserva sus páginas. Toda unión se puede deshacer desde el historial.
         </p>
       </div>
 
@@ -371,28 +500,42 @@ export default async function DuplicadosPage({ searchParams }) {
         </div>
       )}
 
-      <ManualMerge keep={keep} merge={merge} />
-
       <div className="flex flex-wrap gap-2">
         <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-semibold">
-          {groups.length} {groups.length === 1 ? 'grupo pendiente' : 'grupos pendientes'}
+          {autoGroups.length} para unir solos
+        </span>
+        <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-semibold">
+          {queue.length} {queue.length === 1 ? 'pareja por revisar' : 'parejas por revisar'}
         </span>
         <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[13px] text-slate-600">
           {editions.length} {editions.length === 1 ? 'edición nueva' : 'ediciones nuevas'}
         </span>
       </div>
 
-      {groups.length === 0 ? (
-        <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
-          No hay grupos de duplicados pendientes.
+      <AutoMergeSection groups={autoGroups} />
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold text-slate-900">Para revisar</h2>
+        <p className="max-w-3xl text-sm text-slate-600">
+          Parejas que se parecen pero no son seguras (otro tomo de la saga, otro autor, títulos distintos, páginas
+          muy distintas…). El recuadro oscuro es el libro que se sugiere conservar: el de más lectores.
         </p>
-      ) : (
-        <div className="space-y-5">
-          {groups.map((group) => (
-            <GroupCard key={group.book_ids.join('-')} group={group} />
-          ))}
-        </div>
-      )}
+        {queue.length === 0 ? (
+          <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
+            No hay parejas pendientes de revisar.
+          </p>
+        ) : (
+          <div className="space-y-4">
+            {queue.map((item) => (
+              <ReviewCard key={item.book_ids.join('-')} item={item} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <ManualMerge keep={keep} merge={merge} />
+
+      <HistorySection history={history} />
 
       <section className="space-y-3 pt-4">
         <h2 className="text-lg font-semibold text-slate-900">Ediciones nuevas</h2>
