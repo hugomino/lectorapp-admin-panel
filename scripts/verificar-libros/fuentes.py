@@ -8,9 +8,9 @@ import hashlib
 import json
 import os
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
+
+from seguro import DestinoNoPermitido, pedir_seguro
 
 AGENTE = 'LectorApp-verificador/1.0 (+https://lectorapp.es)'
 PAUSA = 1.0  # segundos entre peticiones a la misma fuente (Open Library pide moderación)
@@ -48,14 +48,10 @@ class Fuentes:
         if espera > 0:
             time.sleep(espera)
         self._ultima[host] = time.time()
-        req = urllib.request.Request(url, headers={'User-Agent': AGENTE, 'Accept': '*/*'})
         try:
-            with urllib.request.urlopen(req, timeout=25) as r:
-                estado, cuerpo = r.status, r.read(12 * 1024 * 1024)
-        except urllib.error.HTTPError as e:
-            estado, cuerpo = e.code, b''
-        except Exception:
-            return 0, b''
+            estado, cuerpo = pedir_seguro(url, AGENTE, max_bytes=12 * 1024 * 1024, solo_imagen=binario)
+        except DestinoNoPermitido:
+            return 0, b''   # H-01: destino no permitido (esquema, IP interna, redirección...); no se descarga ni se cachea
         if estado in (200, 404):
             if estado == 200:
                 with open(ruta, 'wb') as f:

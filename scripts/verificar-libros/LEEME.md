@@ -51,3 +51,7 @@ Apagar: quitar la línea del `.env.local` o desactivar la tarea. Registro de cad
 - **Código y no un modelo**: todo lo comprobable con datos se hace con código y no gasta suscripción. Lo único que el código no ve (foto de un ejemplar, pegatina, otra obra) se deja para un vistazo en el panel.
 - **Tarea de Windows y no n8n**: n8n 2.x trae desactivado el nodo para ejecutar programas (`executeCommand` está en la lista de nodos excluidos del paquete instalado), y el robot de Amazon ya funciona así.
 - **Sin Amazon**: las condiciones de Afiliados prohíben usar «robots o herramientas similares de recopilación y extracción de datos». Este flujo no abre Amazon: construye el enlace con el ISBN.
+
+## Descargas seguras (H-01)
+
+Toda descarga pasa por `seguro.py`: solo http/https (puertos 80/443), DNS resuelto y rechazado si alguna IP no es pública (privadas, loopback, link-local/metadata, CGNAT, IPv6 local y embebidas), conexión a la IP ya comprobada (sin rebinding), redirecciones a mano con la misma comprobación en cada salto, máximo 12 MB y 30 s, y `image/*` obligatorio para portadas. Pruebas: `tests/test_seguro.py`.
