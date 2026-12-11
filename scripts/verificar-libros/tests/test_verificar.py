@@ -143,6 +143,9 @@ class Decidir(unittest.TestCase):
         lb = libro(title='Bridgerton 3', author='Julia Quinn', isbn='9788419131911', isbn13='9788419131911')
         r = self.d(lb, ol={'no_existe': True}, amazon={'titulo': 'Seduciendo a Mr. Bridgerton (Bridgerton 4)'})
         self.assertEqual(r['contactar'], 'ISBN_DE_OTRO_LIBRO')
+        r = self.d(lb, ol={'no_existe': True},
+                   amazon={'titulo': 'Seduciendo a Mr. Bridgerton (Bridgerton 4)', 'autor': 'Julia Quinn'})
+        self.assertEqual(r['contactar'], 'ISBN_DE_OTRO_LIBRO')        # misma autora, otro tomo
 
     def test_sin_coincidencias_contacta(self):
         r = self.d(libro(), ol={'no_existe': True}, gb={'no_existe': True}, busqueda=[],

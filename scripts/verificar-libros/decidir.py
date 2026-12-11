@@ -66,7 +66,9 @@ def decidir(libro, isbn_info, ol, gb, busqueda, portadas, enlace_actual_asin, am
                        'autores': [amazon['autor']] if amazon.get('autor') else []})
     puntuadas = [(f,) + puntuar_ficha(libro, f) for f in fichas]
     buenas = [x for x in puntuadas if x[1] >= UMBRAL_TITULO_OK and x[2] != 0.0]
-    otras = [x for x in puntuadas if x[1] < UMBRAL_TITULO_OTRO and x[2] != 1.0]
+    # Otro libro: título distinto y otro autor, o título muy distinto aunque sea del mismo autor
+    # (otro tomo de la saga, «Alas de sangre» frente a «Alas de hierro»).
+    otras = [x for x in puntuadas if x[1] < UMBRAL_TITULO_OTRO and (x[2] != 1.0 or x[1] <= 0.3)]
     ficha, t_score, a_score = (max(buenas or puntuadas, key=lambda x: x[1]) if puntuadas else (None, None, None))
     fuentes_caidas = isbn13 and ol is None and gb is None and not fichas
 
