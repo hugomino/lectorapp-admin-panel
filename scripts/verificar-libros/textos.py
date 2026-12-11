@@ -21,9 +21,9 @@ CONFIRMA_ISBN = {
            'page at the start of the book (the ISBN is also on the back cover, above the barcode).'),
 }
 PIDE_FOTO = {
-    'es': ('Si te resulta más fácil, mándanos una foto de la portada desde «Ayuda y soporte» → «Contactar con '
-           'soporte», con la opción «Añadir una captura», y menciona el título del libro.'),
-    'en': ('If it is easier, send us a photo of the cover from "Help and support" → "Contact support" using '
+    'es': ('Si te resulta más fácil, mándanos una foto de la portada desde Ajustes → «Ayuda y soporte» → «Otro», '
+           'con «Añadir una captura», y menciona el título del libro.'),
+    'en': ('If it is easier, send us a photo of the cover from Settings → "Help and support" → "Other", using '
            '"Add a screenshot", and mention the book title.'),
 }
 
