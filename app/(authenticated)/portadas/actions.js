@@ -14,7 +14,10 @@ function fail(error) {
 // o no:
 //  - 'amazon':  la portada de Amazon pasa a ser la del libro (igual que al verificar eligiendo Amazon).
 //  - 'current': se mantiene la que tiene.
-// En ambos casos se anota cover_confirmed_at, que es lo que saca el libro de la lista. No se toca `confirmed`.
+// En ambos casos se anota cover_confirmed_at, que es lo que saca el libro de la lista. No se toca `confirmed`,
+// salvo en los libros que el verificador automático dejó listos (confirmation_method = 'auto_verificacion' y aún
+// pendientes): ahí la portada es lo único que faltaba mirar, así que confirmarla los publica
+// (scripts/verificar-libros/LEEME.md).
 export async function reviewCover(formData) {
   const bookId = Number(formData.get('bookId'));
   const choice = formData.get('choice')?.toString();
@@ -25,7 +28,7 @@ export async function reviewCover(formData) {
   const supabase = supabaseAdmin();
   const { data: book, error: fetchError } = await supabase
     .from('books')
-    .select('title, author, confirmed, cover_url, amazon_cover_url')
+    .select('title, author, confirmed, confirmation_method, cover_url, amazon_cover_url')
     .eq('id', bookId)
     .single();
   if (fetchError) fail(fetchError.message);
@@ -41,9 +44,21 @@ export async function reviewCover(formData) {
     updates.cover_url = book.amazon_cover_url;
     updates.cover_source = 'amazon';
   }
+  const publish = book.confirmed === null && book.confirmation_method === 'auto_verificacion';
+  if (publish) {
+    updates.confirmed = true;
+    updates.confirmed_at = updates.cover_confirmed_at;
+  }
 
   const { error } = await supabase.from('books').update(updates).eq('id', bookId);
   if (error) fail(error.message);
+  if (publish) {
+    await supabase.from('book_review_log').insert({
+      book_id: bookId,
+      event_type: 'verificacion_publicado',
+      notes: `Portada confirmada en el panel (${choice === 'amazon' ? 'Amazon' : 'la propuesta'}): libro publicado.`,
+    });
+  }
 
   revalidatePath('/portadas');
   redirect(`/portadas?${new URLSearchParams({ saved: updates.title || book.title })}`);
