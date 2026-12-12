@@ -66,6 +66,8 @@ def origen(url):
         return 'ninguna'
     host = urlparse(url).netloc
     ruta = urlparse(url).path
+    if '/images/I/01GmVhVRioL.' in ruta:
+        return 'relleno'          # «No hay imagen disponible» de Amazon
     if 'openlibrary.org' in host or 'archive.org' in host:
         return 'open_library'
     if 'amazon' in host or 'media-amazon' in host or 'ssl-images-amazon' in host:

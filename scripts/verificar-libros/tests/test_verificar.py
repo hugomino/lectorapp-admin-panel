@@ -90,6 +90,7 @@ class Portada(unittest.TestCase):
         self.assertEqual(origen(SUPA + 'db55b18e-a8b8-4c65-ae93-d07bb483774b/1226-1.jpg'), 'usuario')
         self.assertEqual(origen(SUPA + 'catalog/1226/x-large.jpg'), 'copia_propia')
         self.assertEqual(origen('https://m.media-amazon.com/images/I/x.jpg'), 'amazon')
+        self.assertEqual(origen('https://m.media-amazon.com/images/I/01GmVhVRioL._AC_UL320_.gif'), 'relleno')
 
 
 class Decidir(unittest.TestCase):
